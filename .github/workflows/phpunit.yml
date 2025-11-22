@@ -1,0 +1,84 @@
+name: Laravel
+
+on:
+  push:
+  pull_request:
+
+env:
+  DB_USERNAME: sail
+  DB_PASSWORD: password
+  DB_HOST: mysql.test
+  DB_DATABASE: testing
+  MAIL_FROM_ADDRESS: info@example.com
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+
+    services:
+      mysql.test:
+        image: mysql:8.0
+        ports:
+          - 3306:3306
+        env:
+          MYSQL_DATABASE: testing
+          MYSQL_USER: ${{ env.DB_USERNAME }}
+          MYSQL_PASSWORD: ${{ env.DB_PASSWORD }}
+          MYSQL_ALLOW_EMPTY_PASSWORD: 1
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: 8.1
+          tools: composer:v2
+
+      - name: Cache composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
+
+      - name: Copy .env.testing
+        run: cp .env.example .env.testing
+
+      - name: Append testing DB config
+        run: |
+          {
+            echo "APP_ENV=testing"
+            echo "APP_DEBUG=true"
+            echo "DB_CONNECTION=mysql"
+            echo "DB_HOST=${{ env.DB_HOST }}"
+            echo "DB_PORT=3306"
+            echo "DB_DATABASE=${{ env.DB_DATABASE }}"
+            echo "DB_USERNAME=${{ env.DB_USERNAME }}"
+            echo "DB_PASSWORD=${{ env.DB_PASSWORD }}"
+          } >> .env.testing
+
+      - name: Install Dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Generate key
+        run: php artisan key:generate --env=testing
+
+      - name: Wait for MySQL
+        run: |
+          for i in {1..15}; do
+            mysqladmin ping -h ${{ env.DB_HOST }} --silent && break
+            sleep 2
+          done
+
+      - name: Run migrations
+        run: php artisan migrate:fresh --env=testing
+
+      - name: Execute tests
+        run: vendor/bin/phpunit
